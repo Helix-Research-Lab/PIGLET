@@ -19,7 +19,6 @@ def train(model, data, edge_type, device, optimizer):
     optimizer.zero_grad()
     data = data.to(device)
 
-    # y_pred = model(data.x_dict, data.edge_index_dict, data[edge_type].edge_label_index, edge_type)
     y_pred = model(data, edge_type)
     labels = data[edge_type].edge_label
     
@@ -57,7 +56,6 @@ def main(config_dict=None, project=None):
         config = run.config
         config_dict = {
             "epochs": int(config.epochs),
-            "human": bool(config.human),
             "split": config.split,
             "seed": int(config.seed),
             "batchsize": int(config.batchsize),
@@ -79,32 +77,24 @@ def main(config_dict=None, project=None):
     random.seed(config_dict["seed"])
     torch.manual_seed(config_dict["seed"])
     
-    if config_dict["human"]:
-        if config_dict["drugbank_mp"]:
-            graph_name = "../graph_pickles/human_drugbank_mp_largest_component_H"
-        else:
-            graph_name = "../graph_pickles/human_largest_component_H"
-        # mask = np.load("../human_drug_split_labels.npy",allow_pickle=True)
-        mask = np.load("../drug_fp_cv_mask.npy")
-        mask = get_cv_fold(mask, config_dict["cv_fold"])
-        mp_mask = np.load("../drugbank_mp_mask.npy")
-        mp_mask = get_cv_fold(mp_mask, config_dict["cv_fold"])
-        hetero = load_graph(pkl_path="%s.pkl" % graph_name, save_path="%s.pt" % graph_name, human=config_dict["human"])
-        if config_dict["split"] == "random":
-            train_data, val_data, test_data = split_data_random_human_no_bind_mp(hetero)
-        elif config_dict["split"] == "drug":
-            train_data, val_data, test_data = split_data_with_drug_mask(hetero, mask, mp_mask, bind_mp=False)
-        elif config_dict["split"] == "deployment":
-            train_data = get_deployment_data(hetero, mask, len(mp_mask))
+    if config_dict["drugbank_mp"]:
+        graph_name = "../data/human_drugbank_mp_largest_component_H"
     else:
-        assert config_dict["split"] == "random"
-        graph_name = "../graph_pickles/full_proteome_largest_component_H"
-        hetero = load_graph(pkl_path="%s.pkl" % graph_name, save_path="%s.pt" % graph_name, human=config_dict["human"])
-        train_data, val_data, test_data = split_data(hetero)
+        graph_name = "../data/human_largest_component_H"
+    mask = np.load("../data/drug_fp_cv_mask.npy")
+    mask = get_cv_fold(mask, config_dict["cv_fold"])
+    mp_mask = np.load("../data/drugbank_mp_mask.npy")
+    mp_mask = get_cv_fold(mp_mask, config_dict["cv_fold"])
+    hetero = load_graph(pkl_path="%s.pkl" % graph_name, save_path="%s.pt" % graph_name, human=True)
+    if config_dict["split"] == "random":
+        train_data, val_data, test_data = split_data_random_human_no_bind_mp(hetero)
+    elif config_dict["split"] == "drug":
+        train_data, val_data, test_data = split_data_with_drug_mask(hetero, mask, mp_mask, bind_mp=False)
+    elif config_dict["split"] == "deployment":
+        train_data = get_deployment_data(hetero, mask, len(mp_mask))
     
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     
-    # encoder = HeteroGNNEncoder(train_data.metadata(), config_dict).to(device)
     encoder = HeteroGNNEncoderWithVirtualNode(train_data.metadata(), config_dict).to(device)
     prediction_head = LinkPredictionHead(config_dict).to(device)
     model = GNNModel(encoder, prediction_head)
@@ -117,22 +107,12 @@ def main(config_dict=None, project=None):
     batch_size = config_dict["batchsize"]
     edge_type = ("target", "binding", "drug")
     
-    if config_dict["human"]:
-        train_loader = LinkNeighborLoader(
-            data=train_data,
-            num_neighbors=num_neighbors,
-            edge_label_index=(edge_type, train_data[edge_type].edge_label_index),
-            edge_label=train_data[edge_type].edge_label,
-            batch_size=batch_size)
-    else:
-        train_loader = LinkNeighborLoader(
-            data=train_data,
-            num_neighbors=num_neighbors,
-            edge_label_index=(edge_type, train_data[edge_type].edge_label_index),
-            edge_label=train_data[edge_type].edge_label,
-            batch_size=batch_size,
-            neg_sampling_ratio=2.0,
-            shuffle=True)
+    train_loader = LinkNeighborLoader(
+        data=train_data,
+        num_neighbors=num_neighbors,
+        edge_label_index=(edge_type, train_data[edge_type].edge_label_index),
+        edge_label=train_data[edge_type].edge_label,
+        batch_size=batch_size)
 
     if not config_dict["split"] == "deployment":
         val_loader = LinkNeighborLoader(
@@ -154,15 +134,12 @@ def main(config_dict=None, project=None):
     train_auc_at_best_val = 0
     test_auroc = 0
     test_auprc = 0
-    # patience = 30
-    # wait = 0
     for epoch in range(config_dict["epochs"]):
         if not COUNT_PARAMS_ONLY:
             train_y_pred = None
             train_y_true = None
             for batch in train_loader:
                 loss, y_pred, y_true = train(model, batch, edge_type, device, optimizer)
-                # print(f'Epoch {epoch:02d}, Training loss: {loss:.4f}')
                 wandb.log({"loss": loss})
                 if type(train_y_pred) == type(None):
                     train_y_pred = y_pred.cpu()
@@ -173,7 +150,6 @@ def main(config_dict=None, project=None):
         model.eval()
         if not COUNT_PARAMS_ONLY:
             train_auc = metric(train_y_pred, train_y_true)
-            # print(f'Epoch {epoch:02d}, Training AUC over batches: {train_auc:.4f}')
             wandb.log({"train_auc": train_auc})
         if config_dict["split"] == "deployment":
             wandb.log({"epoch": epoch})
@@ -183,14 +159,12 @@ def main(config_dict=None, project=None):
             val_y_true = None
             for batch in val_loader:
                 batch = batch.to(device)
-                # batch_val_pred = model(batch.x_dict, batch.edge_index_dict, batch[edge_type].edge_label_index, edge_type)
                 batch_val_pred = model(batch, edge_type)
                 if COUNT_PARAMS_ONLY:
                     print(count_params(model))
                     return
                 labels = batch[edge_type].edge_label
                 batch_val_loss = F.binary_cross_entropy_with_logits(batch_val_pred, labels.float())
-                # print(f'Epoch {epoch:02d}, Validation loss: {batch_val_loss:.4f}')
                 wandb.log({"val_loss": batch_val_loss})
                 if type(val_y_pred) == type(None):
                     val_y_pred = batch_val_pred.cpu()
@@ -200,7 +174,6 @@ def main(config_dict=None, project=None):
                     val_y_true = torch.cat((val_y_true, labels.cpu()))
             val_auc = metric(val_y_pred, val_y_true)
             val_auprc = auprc(val_y_pred, val_y_true)
-            # print(f'Epoch {epoch:02d}, Validation AUC over batches: {val_auc:.4f}')
             wandb.log({"val_auc": val_auc,
                        "val_auprc": val_auprc})
     
@@ -209,14 +182,12 @@ def main(config_dict=None, project=None):
                 print("updated val auc at epoch %d" % epoch)
                 best_epoch = epoch
                 train_auc_at_best_val = train_auc
-                # wait = 0
                 
                 if not TUNING:
                     test_y_pred = None
                     test_y_true = None
                     for batch in test_loader:
                         batch = batch.to(device)
-                        # batch_test_pred = model(batch.x_dict, batch.edge_index_dict, batch[edge_type].edge_label_index, edge_type)
                         batch_test_pred = model(batch, edge_type)
                         labels = batch[edge_type].edge_label
                         if type(test_y_pred) == type(None):
@@ -228,17 +199,12 @@ def main(config_dict=None, project=None):
                     test_auroc = metric(test_y_pred, test_y_true)
                     print("updated test auc at epoch %d" % epoch)
                     test_auprc = auprc(test_y_pred, test_y_true)
-            # else:
-                # wait += 1
 
             wandb.log({"epoch": epoch,
                        "best_epoch": best_epoch,
                        "best_val_auc": best_val_auc})
-            # if wait >= patience:
-            #     print("Early stopping")
-            #     break
     if config_dict["split"] == "deployment":
-        torch.save(model.state_dict(), "../graph_pickles/piglet_deployment.pt")
+        torch.save(model.state_dict(), "../data/piglet_deployment.pt")
     else:
         print(f'Best Validation AUC: {best_val_auc:.4f}, achieved in Epoch {best_epoch:02d}, with Train AUC: {train_auc_at_best_val:.4f}')
         if not TUNING:
@@ -248,8 +214,7 @@ def main(config_dict=None, project=None):
 if __name__ == "__main__":
     
     parser = argparse.ArgumentParser()
-    parser.add_argument("--human", action="store_true", help="flag for using human dataset")
-    parser.add_argument("--epochs", type=int, default=400, help="number of epochs to train for")
+    parser.add_argument("--epochs", type=int, default=100, help="number of epochs to train for")
     parser.add_argument("--split", choices=["random", "drug", "deployment"], default="random", help="how to split the data")
     parser.add_argument("--wandb_project", help="project name for wandb logging", default="gnn")
     parser.add_argument("--seed", default=256, type=int, help="random seed")
@@ -268,7 +233,6 @@ if __name__ == "__main__":
 
     config_dict = {
         "epochs": args.epochs,
-        "human": args.human,
         "split": args.split,
         "seed": args.seed,
         "mlp_hidden_channels": args.mlp_hidden_channels,
@@ -285,4 +249,4 @@ if __name__ == "__main__":
     }
     main(config_dict, args.wandb_project)
     
-    # main()
+    # main() # uncomment this and comment out previous if running with wandb sweep

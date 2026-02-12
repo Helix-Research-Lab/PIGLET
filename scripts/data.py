@@ -15,13 +15,13 @@ def get_emb_dict(G, human):
     G_dbids = [d for d,data in nodelist if data["node_type"] == "drug"]
     G_uids = [t for t,data in nodelist if data["node_type"] == "target"]
     
-    drug_embs = torch.load("../../human_chemberta_cls.pt")
+    drug_embs = torch.load("../data/human_chemberta_cls.pt")
     for idx in range(drug_embs.shape[0]):
         emb_dict["drug"]["drug%d" % idx] = drug_embs[idx]
     if drug_embs.shape[0] < len(G_dbids):
-        drug_embs = torch.load("../../cls_emb_chemberta.pt")
-        new_drug_embs = pickle.load(open("../../2025_new_drugs_chemberta_cls.pkl","rb"))
-        chemberta_dbids_map = np.load("../../dbids_for_chemberta.npy")
+        drug_embs = torch.load("../data/cls_emb_chemberta.pt")
+        new_drug_embs = pickle.load(open("../data/2025_new_drugs_chemberta_cls.pkl","rb"))
+        chemberta_dbids_map = np.load("../data/dbids_for_chemberta.npy")
         for dbid in G_dbids:
             if dbid[:2] != "DB":
                 continue
@@ -32,17 +32,17 @@ def get_emb_dict(G, human):
                 emb_dict["drug"][dbid] = new_drug_embs[dbid]
 
     for uniprot in G_uids:
-        if not os.path.isfile("../../mean_canonical_embs/%s.pt" % uniprot):
+        if not os.path.isfile("../data/mean_canonical_embs/%s.pt" % uniprot):
             print(uniprot)
             continue
-        t = torch.load("../../mean_canonical_embs/%s.pt" % uniprot) # doing it this way so there's an error if there's a missing embedding
+        t = torch.load("../data/mean_canonical_embs/%s.pt" % uniprot) # doing it this way so there's an error if there's a missing embedding
         emb_dict["target"][uniprot] = t["mean_representations"][36]
 
     return emb_dict
 
     
 
-def load_graph(pkl_path="../graph_pickles/full_proteome_5000sim_largest_component_H_nodefeatures.pkl", save_path="../graph_pickles/full_proteome_5000sim_largest_component_H_nodefeatures.pt",human=False, node_map_path=None):
+def load_graph(pkl_path, save_path, node_map_path=None):
     if os.path.isfile(save_path):
         hetero = torch.load(save_path, weights_only=False)
         print("Successfully loaded pre-saved HeteroData graph.")
@@ -232,9 +232,8 @@ def get_split_from_mask(split, hetero, drug_mask, mp_mask, edge_type=("target","
 from collections import defaultdict
 
 def load_graph_fast(
-    pkl_path="../graph_pickles/full_proteome_5000sim_largest_component_H_nodefeatures.pkl",
-    save_path="../graph_pickles/full_proteome_5000sim_largest_component_H_nodefeatures.pt",
-    human=False,
+    pkl_path,
+    save_path,
     node_map_path=None,
 ):
     if os.path.isfile(save_path):
