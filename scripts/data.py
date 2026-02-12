@@ -23,19 +23,23 @@ def get_emb_dict(G, human):
     
     # fingerprint_dict = pickle.load(open("../fingerprints.pkl","rb"))
     if human:
-        drug_embs = torch.load("../human_chemberta_cls.pt")
+        drug_embs = torch.load("../../human_chemberta_cls.pt")
         for idx in range(drug_embs.shape[0]):
             emb_dict["drug"]["drug%d" % idx] = drug_embs[idx]
         if drug_embs.shape[0] < len(G_dbids):
-            drug_embs = torch.load("../cls_emb_chemberta.pt")
-            chemberta_dbids_map = np.load("../dbids_for_chemberta.npy")
+            drug_embs = torch.load("../../cls_emb_chemberta.pt")
+            new_drug_embs = pickle.load(open("../../2025_new_drugs_chemberta_cls.pkl","rb"))
+            chemberta_dbids_map = np.load("../../dbids_for_chemberta.npy")
             for dbid in G_dbids:
                 if dbid[:2] != "DB":
                     continue
-                idx = np.where(chemberta_dbids_map == dbid)[0][0]
-                emb_dict["drug"][dbid] = drug_embs[idx]
+                if dbid in chemberta_dbids_map:
+                    idx = np.where(chemberta_dbids_map == dbid)[0][0]
+                    emb_dict["drug"][dbid] = drug_embs[idx]
+                else:
+                    emb_dict["drug"][dbid] = new_drug_embs[dbid]
     else:
-        drug_embs = torch.load("../cls_emb_chemberta.pt")
+        drug_embs = torch.load("../../cls_emb_chemberta.pt")
         chemberta_dbids_map = np.load("../dbids_for_chemberta.npy")
         skipped_dbids = [804, 2496]
         for idx,dbid in enumerate(chemberta_dbids_map):
@@ -63,10 +67,10 @@ def get_emb_dict(G, human):
     '''
 
     for uniprot in G_uids:
-        if not os.path.isfile("../mean_canonical_embs/%s.pt" % uniprot):
+        if not os.path.isfile("../../mean_canonical_embs/%s.pt" % uniprot):
             print(uniprot)
             continue
-        t = torch.load("../mean_canonical_embs/%s.pt" % uniprot) # doing it this way so there's an error if there's a missing embedding
+        t = torch.load("../../mean_canonical_embs/%s.pt" % uniprot) # doing it this way so there's an error if there's a missing embedding
         emb_dict["target"][uniprot] = t["mean_representations"][36]
 
     return emb_dict
@@ -189,32 +193,33 @@ def split_data_random_human_no_bind_mp(hetero, edge_type=("target", "binding", "
 
     return train, val, test
 
-def split_data_with_drug_mask(hetero, mask, edge_type=("target","binding","drug"), bind_mp=False):
-    train = get_split_from_mask("train", hetero, mask, edge_type, bind_mp=bind_mp)
-    val = get_split_from_mask("val", hetero, mask, edge_type, bind_mp=bind_mp)
-    test = get_split_from_mask("test", hetero, mask, edge_type, bind_mp=bind_mp)
+def split_data_with_drug_mask(hetero, mask, mp_mask, edge_type=("target","binding","drug"), bind_mp=False):
+    train = get_split_from_mask("train", hetero, mask, mp_mask, edge_type, bind_mp=bind_mp)
+    val = get_split_from_mask("val", hetero, mask, mp_mask, edge_type, bind_mp=bind_mp)
+    test = get_split_from_mask("test", hetero, mask, mp_mask, edge_type, bind_mp=bind_mp)
     return train, val, test
 
-def get_split_from_mask(split, hetero, drug_mask, edge_type=("target","binding","drug"), bind_mp=False):
+def get_split_from_mask(split, hetero, drug_mask, mp_mask, edge_type=("target","binding","drug"), bind_mp=False):
     split_hetero = hetero.clone()
     # train_mp_edges = torch.load("../train_mp_edge.pt")
+    n_mp_drugs = len(mp_mask)
+    mp_edge_type = ("target","binding_mp","drug")
 
     n_edges = len(split_hetero[edge_type].edge_label)
     drug_idx_mask = [idx for idx in range(len(drug_mask)) if drug_mask[idx] == split]
-    edge_mask = [idx for idx in range(n_edges) if split_hetero[edge_type].edge_index[1, idx] in drug_idx_mask]
-
-    if split == "train":
-        train_edge_mask = edge_mask
-    else:
-        train_drug_idx_mask = [idx for idx in range(len(drug_mask)) if drug_mask[idx] == "train"]
-        train_edge_mask = [idx for idx in range(n_edges) if split_hetero[edge_type].edge_index[1,idx] in train_drug_idx_mask]
-    mp_idx = [idx for idx in train_edge_mask if split_hetero[edge_type].edge_label[idx] == 1]
-    train_mp_edges = split_hetero[edge_type].edge_index.T[mp_idx].T
+    edge_mask = [idx for idx in range(n_edges) if split_hetero[edge_type].edge_index[1, idx] - n_mp_drugs in drug_idx_mask]
 
     # note that the following is modified to use all training edges for backprop, including those used in message passing
     # this is also modified to not add val edges for message passing on test
     # change these back if using the bind_mp option
     if bind_mp:
+        if split == "train":
+            train_edge_mask = edge_mask
+        else:
+            train_drug_idx_mask = [idx for idx in range(len(drug_mask)) if drug_mask[idx] == "train"]
+            train_edge_mask = [idx for idx in range(n_edges) if split_hetero[edge_type].edge_index[1,idx] in train_drug_idx_mask]
+        mp_idx = [idx for idx in train_edge_mask if split_hetero[edge_type].edge_label[idx] == 1]
+        train_mp_edges = split_hetero[edge_type].edge_index.T[mp_idx].T
         if split == "train":
             # train_label_edges = torch.load("../train_label_edge.pt")
             # train_labels = torch.load("../train_labels.pt")
@@ -232,7 +237,7 @@ def get_split_from_mask(split, hetero, drug_mask, edge_type=("target","binding",
             split_hetero[edge_type].edge_label_index = split_hetero[edge_type].edge_index[:, edge_mask]
             split_hetero[edge_type].edge_label = split_hetero[edge_type].edge_label[edge_mask]
             # split_hetero[edge_type].edge_index = torch.concat([train_mp_edges,val_mp_edges],axis=1)
-            split_hetero[edge_type].edge_index = train_mp_edges
+            split_hetero[edge_type].edge_index = train_mp_edges        
     else: # no message passing over binding edges
         split_hetero[edge_type].edge_label_index = split_hetero[edge_type].edge_index[:, edge_mask]
         split_hetero[edge_type].edge_label = split_hetero[edge_type].edge_label[edge_mask]
@@ -243,13 +248,21 @@ def get_split_from_mask(split, hetero, drug_mask, edge_type=("target","binding",
         if split == "val":
             drug_idx_mask = [idx for idx in range(len(drug_mask)) if drug_mask[idx] in ["train", "val"]]
         node_dict = {"target": torch.arange(split_hetero["target"].num_nodes),
-                     "drug": drug_idx_mask}
+                     "drug": list(range(n_mp_drugs)) + [elem+n_mp_drugs for elem in drug_idx_mask]}
         split_hetero = split_hetero.subgraph(node_dict)
         
-        old_to_new = {old: i for i, old in enumerate(drug_idx_mask)}
+        old_to_new = {old+n_mp_drugs: i+n_mp_drugs for i, old in enumerate(drug_idx_mask)}
         eli = split_hetero[edge_type].edge_label_index.clone()
         eli[1] = torch.tensor([old_to_new[int(d)] for d in eli[1]])
         split_hetero[edge_type].edge_label_index=eli
+
+    # only keep drugbank message passing edges that are close to the training set
+    n_mp_edges = len(split_hetero[mp_edge_type].edge_label)
+    mp_drug_idx_mask = [idx for idx in range(len(mp_mask)) if mp_mask[idx] == "train"]
+    mp_edge_mask = [idx for idx in range(n_mp_edges) if split_hetero[mp_edge_type].edge_index[1, idx] in mp_drug_idx_mask]
+    split_hetero[mp_edge_type].edge_label = split_hetero[mp_edge_type].edge_label[mp_edge_mask]
+    split_hetero[mp_edge_type].edge_index = split_hetero[mp_edge_type].edge_index[:, mp_edge_mask]
+
 
     return split_hetero
 
@@ -318,4 +331,28 @@ def load_graph_fast(
         pickle.dump(node_maps, open(node_map_path, "wb"))
 
     return hetero
+
+
+def get_deployment_data(hetero, drug_mask, n_mp_drugs, edge_type=("target","binding","drug")):
+    split_hetero = hetero.clone()
+
+    n_edges = len(split_hetero[edge_type].edge_label)
+    drug_idx_mask = [idx for idx in range(len(drug_mask)) if drug_mask[idx] != "test"]
+    edge_mask = [idx for idx in range(n_edges) if split_hetero[edge_type].edge_index[1, idx] - n_mp_drugs in drug_idx_mask]
+ 
+    split_hetero[edge_type].edge_label_index = split_hetero[edge_type].edge_index[:, edge_mask]
+    split_hetero[edge_type].edge_label = split_hetero[edge_type].edge_label[edge_mask]
+    split_hetero[edge_type].edge_index = torch.zeros((2,0), dtype=torch.long)
+
+    # get rid of drug-drug similarity edges from "future" splits
+    node_dict = {"target": torch.arange(split_hetero["target"].num_nodes),
+                 "drug": list(range(n_mp_drugs)) + [elem+n_mp_drugs for elem in drug_idx_mask]}
+    split_hetero = split_hetero.subgraph(node_dict)
+    
+    old_to_new = {old+n_mp_drugs: i+n_mp_drugs for i, old in enumerate(drug_idx_mask)}
+    eli = split_hetero[edge_type].edge_label_index.clone()
+    eli[1] = torch.tensor([old_to_new[int(d)] for d in eli[1]])
+    split_hetero[edge_type].edge_label_index=eli
+
+    return split_hetero
 
