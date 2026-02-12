@@ -11,60 +11,25 @@ def get_emb_dict(G, human):
     emb_dict["drug"] = {}
     emb_dict["target"] = {}
 
-    '''
-    sm_dbids = np.load("../G_drugs_smol.npy", allow_pickle=True)
-    biotech_dbids = np.load("../G_drugs_biotech.npy",allow_pickle=True)
-    target_uids = np.load("../proteome_uniprot_ids.npy",allow_pickle=True)
-    '''
-
     nodelist = G.nodes(data=True)
     G_dbids = [d for d,data in nodelist if data["node_type"] == "drug"]
     G_uids = [t for t,data in nodelist if data["node_type"] == "target"]
     
-    # fingerprint_dict = pickle.load(open("../fingerprints.pkl","rb"))
-    if human:
-        drug_embs = torch.load("../../human_chemberta_cls.pt")
-        for idx in range(drug_embs.shape[0]):
-            emb_dict["drug"]["drug%d" % idx] = drug_embs[idx]
-        if drug_embs.shape[0] < len(G_dbids):
-            drug_embs = torch.load("../../cls_emb_chemberta.pt")
-            new_drug_embs = pickle.load(open("../../2025_new_drugs_chemberta_cls.pkl","rb"))
-            chemberta_dbids_map = np.load("../../dbids_for_chemberta.npy")
-            for dbid in G_dbids:
-                if dbid[:2] != "DB":
-                    continue
-                if dbid in chemberta_dbids_map:
-                    idx = np.where(chemberta_dbids_map == dbid)[0][0]
-                    emb_dict["drug"][dbid] = drug_embs[idx]
-                else:
-                    emb_dict["drug"][dbid] = new_drug_embs[dbid]
-    else:
+    drug_embs = torch.load("../../human_chemberta_cls.pt")
+    for idx in range(drug_embs.shape[0]):
+        emb_dict["drug"]["drug%d" % idx] = drug_embs[idx]
+    if drug_embs.shape[0] < len(G_dbids):
         drug_embs = torch.load("../../cls_emb_chemberta.pt")
-        chemberta_dbids_map = np.load("../dbids_for_chemberta.npy")
-        skipped_dbids = [804, 2496]
-        for idx,dbid in enumerate(chemberta_dbids_map):
-            if idx in skipped_dbids:
+        new_drug_embs = pickle.load(open("../../2025_new_drugs_chemberta_cls.pkl","rb"))
+        chemberta_dbids_map = np.load("../../dbids_for_chemberta.npy")
+        for dbid in G_dbids:
+            if dbid[:2] != "DB":
                 continue
-            emb_dict["drug"][dbid] = drug_embs[idx]
-    
-    '''
-    for sm_drug in sm_dbids:
-        emb_dict["drug"][sm_drug] = fingerprint_dict[sm_drug] # doing it this way so there's an error if there's a missing fimger[romt
-
-    for biotech_drug in biotech_dbids:
-        t = torch.load("../biotech_drug_embs/%s.pt" % biotech_drug) # doing it this way so there's an error if there's a missing embedding
-        emb_dict["drug"][biotech_drug] = t["mean_representations"][36]
-    '''
-
-    '''
-    for dbid in G_dbids:
-        if dbid in fingerprint_dict.keys():
-            emb_dict["drug"][dbid] = fingerprint_dict[dbid]
-        else:
-            print("this shouldnt be happening")
-            t = torch.load("../biotech_drug_embs/%s.pt" % dbid) # doing it this way so there's an error if there's a missing embedding
-            emb_dict["drug"][dbid] = t["mean_representations"][36]
-    '''
+            if dbid in chemberta_dbids_map:
+                idx = np.where(chemberta_dbids_map == dbid)[0][0]
+                emb_dict["drug"][dbid] = drug_embs[idx]
+            else:
+                emb_dict["drug"][dbid] = new_drug_embs[dbid]
 
     for uniprot in G_uids:
         if not os.path.isfile("../../mean_canonical_embs/%s.pt" % uniprot):
@@ -96,13 +61,11 @@ def load_graph(pkl_path="../graph_pickles/full_proteome_5000sim_largest_componen
     
     node_maps = {}
     for ntype, nodes in node_type_to_nodes.items():
-        # hetero[ntype].x = torch.eye(len(nodes))
         node_maps[ntype] = {node: i for i, node in enumerate(nodes)}
 
         node_type_embs = emb_dict[ntype]
         node_embs = np.vstack([node_type_embs[node] for node in nodes])
         hetero[ntype].x = torch.tensor(node_embs, dtype=torch.float)
-        # hetero[ntype].node_id = nodes
     
     for u, v, attrs in G.edges(data=True):
         etype = attrs.get("edge_type", "default")

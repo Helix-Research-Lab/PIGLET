@@ -10,7 +10,6 @@ class GNNModel(torch.nn.Module):
         self.encoder = encoder
         self.prediction_head = prediction_head
 
-    # def forward(self, x, edge_index, edge_label_index, edge_type):
     def forward(self, data, edge_type):
         # z = self.encoder(x, edge_index)
         z = self.encoder(data)
@@ -75,7 +74,6 @@ class HeteroGNNEncoderWithVirtualNode(torch.nn.Module):
             self.conv2 = HeteroConv({edge_type: gnn_layer((-1, -1), config_dict["gnn_hidden_channels"] // 2, **kwargs) for edge_type in edge_types}, aggr="mean")
         self.last_conv = HeteroConv({edge_type: gnn_layer((-1,-1), config_dict["gnn_out_channels"], **kwargs) for edge_type in edge_types}, aggr="mean")
 
-    # def forward(self, x, edge_index):
     def forward(self, data):
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         data = data.clone()
