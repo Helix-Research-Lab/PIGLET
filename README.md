@@ -6,7 +6,7 @@ This repository contains the code required to run the PIGLET method introduced i
 
 ![PIGLET figure 1](fig1.jpg)
 
-#### Dependencies
+### Dependencies
 - networkx==3.4.2
 - numpy==1.26.4
 - python==3.10.19
@@ -22,3 +22,9 @@ This repository contains the code required to run the PIGLET method introduced i
 - wandb==0.23.1
 
 We recommend running this code with CUDA version 11.7 and GCC version 10.1.
+
+### Setup
+Please download the accompanying data from Zenodo [here](https://zenodo.org/records/18626282) and move everything to the `data` directory. `mean_canonical_embs.tar.gz` should be unpacked to a directory: `data/mean_canonical_embs`
+
+### Usage
+Navigate to the `scripts` directory and run `main.py` with the desired arguments to train a PIGLET model, e.g. `python main.py --split drug --drugbank_mp --cv_fold 0`
